@@ -1,0 +1,1209 @@
+\n--- ./settings/page.tsx ---\n
+"use client";
+import { useState } from 'react';
+import { createClient } from '@/lib/supabase/browser';
+import { CreditCard, Percent, Save } from 'lucide-react';
+
+export default function AdminSettings() {
+  const supabase = createClient();
+  const [vat, setVat] = useState('15');
+  const [loading, setLoading] = useState(false);
+
+  const saveSettings = async () => {
+    setLoading(true);
+    // Saves to a simple key-value table we created earlier
+    const { error } = await supabase.from('admin_settings').upsert({ key: 'vat_rate', value: vat });
+    if (!error) alert("Global configuration updated!");
+    setLoading(false);
+  };
+
+  return (
+    <div className="max-w-4xl space-y-8">
+      <h2 className="text-3xl font-black uppercase italic tracking-tighter text-white">Global Tuning</h2>
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+        <section className="bg-zinc-900 border border-white/5 p-8 rounded-2xl shadow-xl space-y-6">
+          <div className="flex items-center gap-3">
+            <Percent className="text-red-500" />
+            <h3 className="font-bold uppercase italic text-sm">Tax Policy</h3>
+          </div>
+          <div>
+            <label className="text-[10px] font-bold text-zinc-500 uppercase block mb-2">VAT Percentage (%)</label>
+            <input 
+              type="number" value={vat} onChange={e => setVat(e.target.value)}
+              className="w-full bg-black border border-white/10 p-4 rounded text-white font-bold outline-none focus:border-red-600" 
+            />
+          </div>
+        </section>
+
+        <section className="bg-zinc-900 border border-white/5 p-8 rounded-2xl shadow-xl space-y-6 opacity-50 cursor-not-allowed">
+          <div className="flex items-center gap-3">
+            <CreditCard className="text-red-500" />
+            <h3 className="font-bold uppercase italic text-sm">Merchant Gateway</h3>
+          </div>
+          <p className="text-[10px] text-zinc-500 italic">Integration with PayFast/Ozow pending ecommerce activation.</p>
+        </section>
+      </div>
+
+      <button onClick={saveSettings} disabled={loading} className="bg-red-600 hover:bg-red-700 text-white px-12 py-4 rounded font-black uppercase italic tracking-widest transition-all flex items-center gap-3 shadow-lg shadow-red-600/10">
+        {loading ? 'Updating...' : <><Save size={20}/> Push Updates</>}
+      </button>
+    </div>
+  );
+}\n--- ./admin/content/page.tsx ---\n
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import { createClient } from "@/lib/supabase/browser";
+import { uploadImage } from "@/lib/actions/storage";
+import { Image as ImageIcon, Plus, Trash2, Save, Link2 } from "lucide-react";
+
+type Banner = {
+  id: string;
+  title: string;
+  subtitle: string | null;
+  image_url: string;
+  link_url: string | null;
+  is_active: boolean;
+  priority: number;
+};
+
+type ProductLite = {
+  id: string;
+  name: string;
+  price: number;
+  image_urls: string[] | null;
+  created_at: string;
+};
+
+const HERO_FALLBACK_IMAGE =
+  "https://automize.risingbamboo.com/wp-content/uploads/2023/11/layer-1.png";
+
+function productIdFromLink(linkUrl: string | null) {
+  if (!linkUrl) return "";
+  const m = linkUrl.match(/^\/product\/([a-f0-9-]+)$/i);
+  return m?.[1] ?? "";
+}
+
+export default function ContentManager() {
+  const supabase = useMemo(() => createClient(), []);
+  const [banners, setBanners] = useState<Banner[]>([]);
+  const [products, setProducts] = useState<ProductLite[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [savingId, setSavingId] = useState<string | null>(null);
+  const [uploadingId, setUploadingId] = useState<string | null>(null);
+
+  useEffect(() => {
+    void boot();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function boot() {
+    setLoading(true);
+    try {
+      const [bannersRes, productsRes] = await Promise.all([
+        supabase
+          .from("site_banners")
+          .select("id,title,subtitle,image_url,link_url,is_active,priority")
+          .order("priority", { ascending: true }),
+        supabase
+          .from("products")
+          .select("id,name,price,image_urls,created_at")
+          .order("created_at", { ascending: false })
+          .limit(200),
+      ]);
+
+      setBanners((bannersRes.data || []) as Banner[]);
+      setProducts((productsRes.data || []) as ProductLite[]);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function patchBanner(id: string, patch: Partial<Banner>) {
+    setBanners((prev) => prev.map((b) => (b.id === id ? { ...b, ...patch } : b)));
+  }
+
+  async function addBanner() {
+    setLoading(true);
+    try {
+      const nextPriority =
+        banners.length > 0 ? Math.max(...banners.map((b) => b.priority || 0)) + 1 : 1;
+
+      const { data, error } = await supabase
+        .from("site_banners")
+        .insert([
+          {
+            title: "New Hero Title",
+            subtitle: "Short subtitle",
+            image_url: HERO_FALLBACK_IMAGE,
+            link_url: "/catalogue",
+            is_active: true,
+            priority: nextPriority,
+          },
+        ])
+        .select("id,title,subtitle,image_url,link_url,is_active,priority")
+        .single();
+
+      if (error) throw error;
+      if (data) setBanners((prev) => [...prev, data as Banner].sort((a, b) => a.priority - b.priority));
+    } catch (e: any) {
+      alert(e?.message || "Failed to add banner");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function replaceImage(bannerId: string) {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = "image/*";
+
+    input.onchange = async (e: any) => {
+      const file: File | undefined = e?.target?.files?.[0];
+      if (!file) return;
+
+      setUploadingId(bannerId);
+      try {
+        const url = await uploadImage(file, "banners");
+        patchBanner(bannerId, { image_url: url });
+      } catch (err: any) {
+        alert(err?.message || "Upload failed");
+      } finally {
+        setUploadingId(null);
+      }
+    };
+
+    input.click();
+  }
+
+  async function saveBanner(banner: Banner) {
+    setSavingId(banner.id);
+    try {
+      const { error } = await supabase
+        .from("site_banners")
+        .update({
+          title: banner.title,
+          subtitle: banner.subtitle,
+          image_url: banner.image_url,
+          link_url: banner.link_url,
+          is_active: banner.is_active,
+          priority: banner.priority,
+        })
+        .eq("id", banner.id);
+
+      if (error) throw error;
+
+      // re-sort after priority change
+      setBanners((prev) => [...prev].sort((a, b) => a.priority - b.priority));
+    } catch (e: any) {
+      alert(e?.message || "Save failed");
+    } finally {
+      setSavingId(null);
+    }
+  }
+
+  async function deleteBanner(id: string) {
+    if (!confirm("Delete this hero banner?")) return;
+    setLoading(true);
+    try {
+      const { error } = await supabase.from("site_banners").delete().eq("id", id);
+      if (error) throw error;
+      setBanners((prev) => prev.filter((b) => b.id !== id));
+    } catch (e: any) {
+      alert(e?.message || "Delete failed");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <div className="space-y-8">
+      <div className="flex items-center justify-between gap-4">
+        <div>
+          <h2 className="text-3xl font-black uppercase italic tracking-tighter text-white">
+            Storefront CMS
+          </h2>
+          <p className="text-zinc-500 text-xs uppercase tracking-widest mt-1">
+            Hero slider banners (image + text + link-to-product)
+          </p>
+        </div>
+
+        <button
+          onClick={addBanner}
+          disabled={loading}
+          className="bg-red-600 hover:bg-red-700 text-white px-6 py-3 rounded font-black uppercase italic text-xs flex items-center gap-2 transition-all disabled:opacity-50"
+        >
+          <Plus size={16} />
+          {loading ? "Working..." : "Add New Hero"}
+        </button>
+      </div>
+
+      {loading && !banners.length ? (
+        <div className="bg-zinc-900/40 border border-white/5 rounded-3xl p-10 text-zinc-500 text-sm">
+          Loading…
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 gap-8">
+          {banners.map((banner) => {
+            const selectedProductId = productIdFromLink(banner.link_url);
+            const isSaving = savingId === banner.id;
+            const isUploading = uploadingId === banner.id;
+
+            return (
+              <div
+                key={banner.id}
+                className="bg-zinc-900 border border-white/5 rounded-3xl overflow-hidden shadow-2xl"
+              >
+                {/* Preview */}
+                <div className="relative aspect-[21/9] border-b border-white/5">
+                  <img
+                    src={banner.image_url || HERO_FALLBACK_IMAGE}
+                    className="object-cover w-full h-full brightness-50"
+                    alt={banner.title}
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-black via-black/20 to-transparent" />
+
+                  <div className="absolute inset-0 p-8 flex items-end justify-between gap-6">
+                    <div className="max-w-2xl">
+                      <p className="text-[11px] font-black uppercase tracking-widest text-red-500">
+                        Preview
+                      </p>
+                      <p className="mt-2 text-3xl font-black italic uppercase tracking-tighter text-white">
+                        {banner.title}
+                      </p>
+                      <p className="text-zinc-300 mt-1">{banner.subtitle || ""}</p>
+                      <p className="mt-4 text-[10px] uppercase tracking-widest text-zinc-400 flex items-center gap-2">
+                        <Link2 size={14} />
+                        {banner.link_url || "(no link)"}
+                      </p>
+                    </div>
+
+                    <button
+                      onClick={() => replaceImage(banner.id)}
+                      disabled={isUploading}
+                      className="bg-black/60 hover:bg-black text-white px-5 py-3 rounded-lg border border-white/10 text-[11px] font-black uppercase tracking-widest transition-all disabled:opacity-50"
+                    >
+                      {isUploading ? "Uploading..." : "Replace Image"}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Editor */}
+                <div className="p-8 space-y-6">
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                    <div>
+                      <label className="text-[10px] font-bold uppercase tracking-widest text-zinc-500 block mb-2">
+                        Title (big text)
+                      </label>
+                      <input
+                        value={banner.title}
+                        onChange={(e) => patchBanner(banner.id, { title: e.target.value })}
+                        className="w-full bg-black border border-white/10 p-4 rounded-xl text-white outline-none focus:border-red-600"
+                        placeholder="e.g. Brakes System"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="text-[10px] font-bold uppercase tracking-widest text-zinc-500 block mb-2">
+                        Subtitle (small text)
+                      </label>
+                      <input
+                        value={banner.subtitle || ""}
+                        onChange={(e) =>
+                          patchBanner(banner.id, { subtitle: e.target.value || null })
+                        }
+                        className="w-full bg-black border border-white/10 p-4 rounded-xl text-white outline-none focus:border-red-600"
+                        placeholder="e.g. Factory for SUV"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Link to product dropdown */}
+                  <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                    <div className="lg:col-span-2">
+                      <label className="text-[10px] font-bold uppercase tracking-widest text-zinc-500 block mb-2">
+                        Link to Product (recommended)
+                      </label>
+                      <select
+                        value={selectedProductId}
+                        onChange={(e) => {
+                          const productId = e.target.value;
+                          patchBanner(banner.id, {
+                            link_url: productId ? `/product/${productId}` : "/catalogue",
+                          });
+                        }}
+                        className="w-full bg-black border border-white/10 p-4 rounded-xl text-white outline-none focus:border-red-600"
+                      >
+                        <option value="">(No product) → /catalogue</option>
+                        {products.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name} — R{Number(p.price).toFixed(2)}
+                          </option>
+                        ))}
+                      </select>
+
+                      <p className="mt-2 text-[10px] uppercase tracking-widest text-zinc-600">
+                        Selecting a product auto-sets link_url to /product/&lt;id&gt;
+                      </p>
+                    </div>
+
+                    <div>
+                      <label className="text-[10px] font-bold uppercase tracking-widest text-zinc-500 block mb-2">
+                        Priority (sort order)
+                      </label>
+                      <input
+                        type="number"
+                        value={banner.priority}
+                        onChange={(e) =>
+                          patchBanner(banner.id, { priority: Number(e.target.value || 0) })
+                        }
+                        className="w-full bg-black border border-white/10 p-4 rounded-xl text-white outline-none focus:border-red-600"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Advanced: manual URL + active toggle */}
+                  <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-end">
+                    <div className="lg:col-span-2">
+                      <label className="text-[10px] font-bold uppercase tracking-widest text-zinc-500 block mb-2">
+                        Link URL (advanced override)
+                      </label>
+                      <input
+                        value={banner.link_url || ""}
+                        onChange={(e) =>
+                          patchBanner(banner.id, { link_url: e.target.value || null })
+                        }
+                        className="w-full bg-black border border-white/10 p-4 rounded-xl text-white outline-none focus:border-red-600"
+                        placeholder="/product/<id> or /catalogue"
+                      />
+                    </div>
+
+                    <label className="flex items-center gap-3 bg-black border border-white/10 p-4 rounded-xl cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        className="accent-red-600 h-4 w-4"
+                        checked={banner.is_active}
+                        onChange={(e) =>
+                          patchBanner(banner.id, { is_active: e.target.checked })
+                        }
+                      />
+                      <span className="text-[10px] font-black uppercase tracking-widest text-zinc-300">
+                        Shown on store
+                      </span>
+                    </label>
+                  </div>
+
+                  <div className="flex items-center justify-between pt-2">
+                    <button
+                      onClick={() => deleteBanner(banner.id)}
+                      className="text-red-500 text-[10px] font-black uppercase tracking-widest flex items-center gap-2 hover:text-red-400 transition"
+                      type="button"
+                    >
+                      <Trash2 size={14} />
+                      Delete
+                    </button>
+
+                    <button
+                      onClick={() => saveBanner(banner)}
+                      disabled={isSaving}
+                      className="bg-red-600 hover:bg-red-700 text-white px-8 py-3 rounded font-black uppercase italic tracking-widest transition-all disabled:opacity-50 flex items-center gap-2"
+                      type="button"
+                    >
+                      <Save size={16} />
+                      {isSaving ? "Saving..." : "Save"}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+
+          {!banners.length && (
+            <div className="bg-zinc-900/40 border border-white/5 rounded-3xl p-10 text-zinc-500 text-sm flex items-center gap-3">
+              <ImageIcon className="text-zinc-700" />
+              No hero banners yet. Click “Add New Hero”.
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}\n--- ./admin/users/page.tsx ---\n
+"use client";
+import { useEffect, useState } from 'react';
+import { createClient } from '@/lib/supabase/browser';
+
+export default function UserManagement() {
+  const [users, setUsers] = useState<any[]>([]);
+  const supabase = createClient();
+
+  useEffect(() => {
+    async function fetchUsers() {
+      const { data, error } = await supabase.from('profiles').select('*').order('created_at', { ascending: false });
+      
+      if (error) {
+        console.error("Profiles Error:", error);
+      } else if (data) {
+        setUsers(data);
+      }
+    }
+    fetchUsers();
+  }, [supabase]);
+
+  return (
+    <div className="space-y-6">
+      <h2 className="text-3xl font-black uppercase italic tracking-tighter text-white">Garage Registry</h2>
+      <div className="bg-zinc-900 border border-white/5 rounded-2xl overflow-hidden shadow-2xl">
+        <table className="w-full text-left">
+          <thead className="bg-white/5 text-[10px] uppercase tracking-widest text-zinc-500">
+            <tr>
+              <th className="p-6">Full Name</th>
+              <th className="p-6">Email Address</th>
+              <th className="p-6">Account Role</th>
+              <th className="p-6 text-right">Registered</th>
+            </tr>
+          </thead>
+          <tbody className="text-sm">
+            {users.length === 0 ? (
+              <tr><td colSpan={4} className="p-6 text-zinc-500 text-center italic">No profiles found.</td></tr>
+            ) : (
+              users.map((user) => (
+                <tr key={user.id} className="border-t border-white/5 hover:bg-white/[0.02] transition-all">
+                  <td className="p-6 font-bold text-white">{user.full_name || 'No Name'}</td>
+                  <td className="p-6 text-zinc-400 italic">{user.email}</td>
+                  <td className="p-6">
+                     <span className={`px-3 py-1 rounded-full text-[10px] font-black uppercase ${user.role === 'admin' ? 'bg-red-600 text-white' : 'bg-zinc-800 text-zinc-400'}`}>
+                       {user.role}
+                     </span>
+                  </td>
+                  <td className="p-6 text-right text-zinc-600 text-xs">
+                    {new Date(user.created_at).toLocaleDateString()}
+                  </td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}\n--- ./dashboard/page.tsx ---\n
+"use client";
+import { useEffect, useState } from 'react';
+import { createClient } from '@/lib/supabase/browser';
+import { DollarSign, Package, ShoppingCart, Users, ArrowRight } from 'lucide-react';
+import Link from 'next/link';
+
+export default function AdminDashboard() {
+  const [stats, setStats] = useState({ revenue: 0, orders: 0, lowStock: 0, customers: 0 });
+  const [recentOrders, setRecentOrders] = useState<any[]>([]);
+  const supabase = createClient();
+
+  useEffect(() => {
+    async function fetchDashboardData() {
+      const [ordersRes, productsRes, profilesRes, recentOrdersRes] = await Promise.all([
+        supabase.from('orders').select('total_amount'),
+        supabase.from('products').select('stock_quantity'),
+        supabase.from('profiles').select('id', { count: 'exact' }),
+        supabase.from('orders').select('id, total_amount, status, created_at').order('created_at', { ascending: false }).limit(5)
+      ]);
+
+      const totalRevenue = ordersRes.data?.reduce((acc, curr) => acc + Number(curr.total_amount), 0) || 0;
+      const lowStockCount = productsRes.data?.filter(p => p.stock_quantity < 5).length || 0;
+
+      setStats({
+        revenue: totalRevenue,
+        orders: ordersRes.data?.length || 0,
+        lowStock: lowStockCount,
+        customers: profilesRes.count || 0
+      });
+
+      if (recentOrdersRes.data) setRecentOrders(recentOrdersRes.data);
+    }
+    fetchDashboardData();
+  }, [supabase]);
+
+  return (
+    <div className="space-y-8">
+      {/* KPI Cards */}
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+        <StatCard icon={<DollarSign className="text-green-500" />} label="Revenue" value={`R${stats.revenue.toLocaleString()}`} trend="Live" />
+        <StatCard icon={<ShoppingCart className="text-blue-500" />} label="Orders" value={stats.orders} trend="Total" />
+        <StatCard icon={<Package className="text-red-500" />} label="Low Stock" value={stats.lowStock} trend="Action Required" />
+        <StatCard icon={<Users className="text-purple-500" />} label="Customers" value={stats.customers} trend="Registered" />
+      </div>
+
+      {/* Recent Orders Feed */}
+      <div className="bg-zinc-900 border border-white/5 rounded-2xl shadow-xl p-6 md:p-8">
+        <div className="flex justify-between items-center mb-6">
+          <h3 className="font-black uppercase italic tracking-tighter text-xl">Recent Incoming Orders</h3>
+          <Link href="/orders" className="text-[10px] font-bold uppercase tracking-widest text-red-500 hover:text-white transition-colors flex items-center gap-1">
+            View All <ArrowRight size={14} />
+          </Link>
+        </div>
+        
+        {recentOrders.length > 0 ? (
+          <div className="space-y-3">
+            {recentOrders.map((order) => (
+              <div key={order.id} className="flex justify-between items-center bg-black/50 p-4 rounded-xl border border-white/5">
+                <div>
+                  <p className="font-mono text-xs text-zinc-400 mb-1">#{order.id.split('-')[0]}</p>
+                  <p className="text-sm font-bold">{new Date(order.created_at).toLocaleDateString()}</p>
+                </div>
+                <div className="text-right">
+                  <p className="font-black italic text-red-500">R{Number(order.total_amount).toLocaleString()}</p>
+                  <p className="text-[10px] font-bold uppercase tracking-widest text-zinc-500 mt-1">{order.status}</p>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="text-zinc-500 text-sm italic">No recent orders found.</p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function StatCard({ icon, label, value, trend }: any) {
+  return (
+    <div className="bg-zinc-900 border border-white/5 p-6 rounded-2xl shadow-xl">
+      <div className="flex justify-between items-start mb-4">
+        <div className="p-3 bg-black rounded-xl">{icon}</div>
+        <span className="text-[10px] font-black uppercase text-zinc-500">{trend}</span>
+      </div>
+      <h3 className="text-zinc-500 text-xs font-bold uppercase mb-1">{label}</h3>
+      <p className="text-2xl font-black italic text-white">{value}</p>
+    </div>
+  );
+}\n--- ./inventory/new/page.tsx ---\n
+"use client";
+import { useState, useMemo, useEffect } from 'react';
+import { createClient } from '@/lib/supabase/browser'; 
+import { uploadImage } from '@/lib/actions/storage';
+import { useRouter } from 'next/navigation';
+import { Save, Upload, CheckCircle2, X, ListFilter } from 'lucide-react';
+
+export default function NewProductPage() {
+  const router = useRouter();
+  const supabase = useMemo(() => createClient(), []);
+  
+  const [loading, setLoading] = useState(false);
+  const [imageFile, setImageFile] = useState<File | null>(null);
+  const [categories, setCategories] = useState<any[]>([]);
+  
+  const [formData, setFormData] = useState({
+    name: '',
+    description: '',
+    price: '',
+    sku: '',
+    stock: '0',
+    category_id: '', // New linked field
+    is_flash_sale: false,
+    discount_percent: '0'
+  });
+
+  // Fetch real categories for the dropdown
+  useEffect(() => {
+    async function fetchCats() {
+      const { data } = await supabase.from('categories').select('*');
+      if (data) setCategories(data);
+    }
+    fetchCats();
+  }, [supabase]);
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!formData.name || !formData.price || !formData.sku) {
+      alert("Required: Name, Price, and SKU");
+      return;
+    }
+
+    setLoading(true);
+    try {
+      let uploadedImageUrl = "";
+      if (imageFile) {
+        uploadedImageUrl = await uploadImage(imageFile, 'products');
+      }
+
+      const { error } = await supabase
+        .from('products')
+        .insert([{
+          name: formData.name,
+          description: formData.description || null,
+          price: parseFloat(formData.price),
+          sku: formData.sku,
+          stock_quantity: parseInt(formData.stock),
+          category_id: formData.category_id || null, // Link to category
+          is_flash_sale: formData.is_flash_sale,
+          discount_percent: parseInt(formData.discount_percent),
+          image_urls: uploadedImageUrl ? [uploadedImageUrl] : []
+        }]);
+
+      if (error) throw error;
+      alert("🚀 Part added to inventory successfully!");
+      router.push('/inventory');
+      router.refresh();
+    } catch (err: any) {
+      alert("Error: " + err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <form onSubmit={handleSave} className="max-w-5xl mx-auto space-y-8">
+      <div className="flex justify-between items-center border-b border-white/10 pb-6">
+        <div>
+          <h2 className="text-3xl font-black uppercase italic tracking-tighter text-white">Add New Part</h2>
+          <p className="text-zinc-500 text-xs uppercase tracking-widest mt-1">Populate the digital catalogue</p>
+        </div>
+        <div className="flex gap-4">
+          <button type="button" onClick={() => router.back()} className="px-6 py-3 border border-white/10 text-zinc-400 hover:text-white text-xs font-bold uppercase transition-all flex items-center gap-2">
+            <X size={14} /> Cancel
+          </button>
+          <button type="submit" disabled={loading} className="bg-red-600 hover:bg-red-700 text-white px-8 py-3 rounded font-black uppercase italic tracking-widest transition-all disabled:opacity-50 flex items-center gap-2">
+            {loading ? "Uploading..." : <><Save size={18}/> Save Product</>}
+          </button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-10">
+        <div className="space-y-6">
+          <div className="bg-zinc-900 p-8 rounded-2xl border border-white/5 shadow-xl">
+            <label className="text-[10px] font-bold uppercase tracking-[0.2em] text-zinc-500 block mb-6 text-center">Product Visual</label>
+            <input type="file" id="img" hidden accept="image/*" onChange={(e) => setImageFile(e.target.files?.[0] || null)} />
+            <label htmlFor="img" className="aspect-square bg-black border-2 border-dashed border-white/10 rounded-xl flex flex-col items-center justify-center cursor-pointer hover:border-red-600/50 transition-all group overflow-hidden">
+              {imageFile ? (
+                <div className="text-center p-4">
+                  <CheckCircle2 className="text-green-500 mx-auto mb-2" size={32} />
+                  <p className="text-[10px] font-bold text-zinc-400 truncate w-32">{imageFile.name}</p>
+                </div>
+              ) : (
+                <>
+                  <Upload size={32} className="text-zinc-700 group-hover:text-red-500 mb-2 transition-colors" />
+                  <span className="text-[10px] font-black uppercase text-zinc-600 group-hover:text-white text-center px-4">Upload Transparent PNG</span>
+                </>
+              )}
+            </label>
+          </div>
+
+          <div className="bg-zinc-900/50 p-6 rounded-xl border border-white/5 space-y-4">
+            <div className="flex items-center justify-between">
+               <label className="text-[10px] font-bold uppercase text-zinc-500">Flash Sale Active</label>
+               <input type="checkbox" className="accent-red-600 h-4 w-4" checked={formData.is_flash_sale} onChange={e => setFormData({...formData, is_flash_sale: e.target.checked})} />
+            </div>
+            {formData.is_flash_sale && (
+              <div>
+                <label className="text-[10px] font-bold uppercase text-zinc-500 block mb-2">Discount Percentage (%)</label>
+                <input type="number" value={formData.discount_percent} onChange={e => setFormData({...formData, discount_percent: e.target.value})} className="w-full bg-black border border-white/10 p-3 rounded text-white outline-none focus:border-red-600" />
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="lg:col-span-2 space-y-6">
+           <div className="bg-zinc-900 p-8 rounded-2xl border border-white/5 space-y-6">
+              <div>
+                <label className="text-[10px] font-bold uppercase text-zinc-500 block mb-2">Part Name</label>
+                <input value={formData.name} onChange={e => setFormData({...formData, name: e.target.value})} placeholder="e.g. Brembo Carbon-Ceramic Brake Pad" className="w-full bg-black border border-white/10 p-4 rounded-xl text-white font-bold outline-none focus:border-red-600 text-lg" />
+              </div>
+
+              <div>
+                <label className="text-[10px] font-bold uppercase text-zinc-500 block mb-2">
+                  Description
+                </label>
+                <textarea
+                  value={formData.description}
+                  onChange={(e) => setFormData({ ...formData, description: e.target.value })}
+                  placeholder={`Short description...\n\nFull description...`}
+                  rows={6}
+                  className="w-full bg-black border border-white/10 p-4 rounded-xl text-white outline-none focus:border-red-600 resize-none"
+                />
+                <p className="text-[10px] text-zinc-500 mt-2">
+                  Tip: Put short description first, leave a blank line, then full details.
+                </p>
+              </div>
+
+              
+
+              <div className="grid grid-cols-2 gap-6">
+                <div>
+                  <label className="text-[10px] font-bold uppercase text-zinc-500 block mb-2 text-red-500">Price (ZAR)</label>
+                  <input type="number" value={formData.price} onChange={e => setFormData({...formData, price: e.target.value})} className="w-full bg-black border border-white/10 p-4 rounded-xl text-white font-black italic outline-none focus:border-red-600" />
+                </div>
+                <div>
+                  <label className="text-[10px] font-bold uppercase text-zinc-500 block mb-2">Category</label>
+                  <select 
+                    value={formData.category_id} 
+                    onChange={e => setFormData({...formData, category_id: e.target.value})}
+                    className="w-full bg-black border border-white/10 p-4 rounded-xl text-white outline-none focus:border-red-600 appearance-none"
+                  >
+                    <option value="">Select Category</option>
+                    {categories.map(cat => (
+                      <option key={cat.id} value={cat.id}>{cat.name}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-6">
+                <div>
+                  <label className="text-[10px] font-bold uppercase text-zinc-500 block mb-2">Internal SKU</label>
+                  <input value={formData.sku} onChange={e => setFormData({...formData, sku: e.target.value})} className="w-full bg-black border border-white/10 p-4 rounded-xl text-white outline-none focus:border-red-600" />
+                </div>
+                <div>
+                  <label className="text-[10px] font-bold uppercase text-zinc-500 block mb-2">Stock Level</label>
+                  <input type="number" value={formData.stock} onChange={e => setFormData({...formData, stock: e.target.value})} className="w-full bg-black border border-white/10 p-4 rounded-xl text-white outline-none focus:border-red-600" />
+                </div>
+              </div>
+           </div>
+        </div>
+      </div>
+    </form>
+  );
+}\n--- ./inventory/page.tsx ---\n
+"use client";
+import { useEffect, useState } from 'react';
+import { createClient } from '@/lib/supabase/browser';
+import { PackagePlus, Search, Filter, Trash2, Edit } from 'lucide-react';
+import Link from 'next/link';
+
+export default function InventoryPage() {
+  const [products, setProducts] = useState<any[]>([]);
+  const supabase = createClient();
+
+  useEffect(() => {
+    fetchProducts();
+  }, []);
+
+  async function fetchProducts() {
+    const { data } = await supabase.from('products').select('*').order('created_at', { ascending: false });
+    if (data) setProducts(data);
+  }
+
+  async function deleteProduct(id: string) {
+    if (!confirm("Are you sure? This cannot be undone.")) return;
+    const { error } = await supabase.from('products').delete().eq('id', id);
+    if (!error) fetchProducts();
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex justify-between items-center">
+        <h2 className="text-2xl font-black uppercase italic tracking-tighter">Part Inventory</h2>
+        <Link href="/inventory/new" className="bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded font-bold text-xs uppercase flex items-center gap-2">
+          <PackagePlus size={16} /> Add New Part
+        </Link>
+      </div>
+
+      <div className="bg-zinc-900 border border-white/5 rounded-xl overflow-hidden">
+        <table className="w-full text-left border-collapse">
+          <thead className="bg-white/5 text-[10px] uppercase tracking-widest text-zinc-500">
+            <tr>
+              <th className="p-4 font-bold">Product</th>
+              <th className="p-4 font-bold">SKU</th>
+              <th className="p-4 font-bold">Price</th>
+              <th className="p-4 font-bold">Stock</th>
+              <th className="p-4 text-right">Actions</th>
+            </tr>
+          </thead>
+          <tbody className="text-sm">
+            {products.map((product) => (
+              <tr key={product.id} className="border-t border-white/5 hover:bg-white/[0.02] transition-colors">
+                <td className="p-4 flex items-center gap-3">
+                  <div className="w-10 h-10 bg-zinc-800 rounded overflow-hidden">
+                    {product.image_urls?.[0] && <img src={product.image_urls[0]} className="object-cover w-full h-full" />}
+                  </div>
+                  <span className="font-bold">{product.name}</span>
+                  {product.is_flash_sale && <span className="bg-red-600 text-[8px] px-1 rounded uppercase font-black italic">Sale</span>}
+                </td>
+                <td className="p-4 text-zinc-400 font-mono">{product.sku}</td>
+                <td className="p-4 font-black italic text-red-500">R{product.price}</td>
+                <td className="p-4">
+                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${product.stock_quantity > 5 ? 'bg-green-500/10 text-green-500' : 'bg-red-500/10 text-red-500'}`}>
+                    {product.stock_quantity} In Stock
+                  </span>
+                </td>
+                <td className="p-4 text-right">
+                  <button onClick={() => deleteProduct(product.id)} className="text-red-500/50 hover:text-red-500 transition-colors">
+                    <Trash2 size={16} />
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}\n--- ./layout.tsx ---\n
+import Link from "next/link";
+import {
+  LayoutDashboard,
+  Package,
+  Image as ImageIcon,
+  Settings,
+  Users,
+  Truck,
+} from "lucide-react";
+
+export default function AdminLayout({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="flex min-h-screen bg-[#0a0a0a] text-white">
+      {/* Admin Sidebar */}
+      <aside className="w-64 border-r border-white/10 p-6 flex flex-col gap-8">
+        <div className="text-xl font-black italic uppercase tracking-tighter">
+          PART<span className="text-red-600">ADMIN</span>
+        </div>
+
+        <nav className="flex flex-col gap-2">
+          {/* ✅ These exist */}
+          <AdminNavLink
+            href="/dashboard"
+            icon={<LayoutDashboard size={18} />}
+            label="Overview"
+          />
+          <AdminNavLink
+            href="/inventory"
+            icon={<Package size={18} />}
+            label="Inventory"
+          />
+
+          {/* ✅ These exist because you have /admin/content and /admin/users */}
+          <AdminNavLink
+            href="/admin/content"
+            icon={<ImageIcon size={18} />}
+            label="Site Content"
+          />
+          <AdminNavLink
+            href="/orders"
+            icon={<Truck size={18} />}
+            label="Orders"
+          />
+          <AdminNavLink
+            href="/admin/users"
+            icon={<Users size={18} />}
+            label="Customers"
+          />
+        </nav>
+
+        <div className="mt-auto pt-6 border-t border-white/10">
+          <AdminNavLink
+            href="/settings"
+            icon={<Settings size={18} />}
+            label="Settings"
+          />
+        </div>
+      </aside>
+
+      {/* Main Content Area */}
+      <main className="flex-1 bg-black/20 overflow-y-auto">
+        <header className="h-16 border-b border-white/5 flex items-center justify-between px-8 bg-black/40">
+          <h1 className="text-sm font-bold uppercase tracking-widest text-zinc-400">
+            Management Console
+          </h1>
+          <div className="w-8 h-8 rounded-full bg-red-600 flex items-center justify-center text-xs font-bold">
+            JD
+          </div>
+        </header>
+        <div className="p-8">{children}</div>
+      </main>
+    </div>
+  );
+}
+
+function AdminNavLink({
+  href,
+  icon,
+  label,
+}: {
+  href: string;
+  icon: React.ReactNode;
+  label: string;
+}) {
+  return (
+    <Link
+      href={href}
+      className="flex items-center gap-3 px-4 py-3 text-zinc-400 hover:text-white hover:bg-white/5 rounded-lg transition-all text-sm font-medium"
+    >
+      {icon}
+      {label}
+    </Link>
+  );
+}\n--- ./orders/[id]/page.tsx ---\n
+"use client";
+
+import { useEffect, useState } from 'react';
+import { useParams } from 'next/navigation';
+import { createClient } from '@/lib/supabase/browser';
+import { ArrowLeft, Printer, Save, Truck } from 'lucide-react';
+import Link from 'next/link';
+
+export default function OrderDetailPage() {
+  const { id } = useParams();
+  const supabase = createClient();
+  
+  const [order, setOrder] = useState<any>(null);
+  const [items, setItems] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [updating, setUpdating] = useState(false);
+
+  const [status, setStatus] = useState('');
+  const [trackingNumber, setTrackingNumber] = useState('');
+
+  useEffect(() => {
+    async function fetchOrderDetails() {
+      // 1. Fetch Order without broken join
+      const { data: orderData, error: orderError } = await supabase
+        .from('orders')
+        .select('*')
+        .eq('id', id)
+        .single();
+      
+      if (orderError) console.error("Order Error:", orderError);
+
+      if (orderData) {
+        setOrder(orderData);
+        setStatus(orderData.status || 'pending');
+        setTrackingNumber(orderData.tracking_number || '');
+      }
+
+      // 2. Fetch Items bought
+      const { data: itemsData, error: itemsError } = await supabase
+        .from('order_items')
+        .select(`*, products(name, sku, image_urls)`)
+        .eq('order_id', id);
+        
+      if (itemsError) console.error("Items Error:", itemsError);
+      if (itemsData) setItems(itemsData);
+      
+      setLoading(false);
+    }
+
+    if (id) fetchOrderDetails();
+  }, [id, supabase]);
+
+  const handleUpdateOrder = async () => {
+    setUpdating(true);
+    try {
+      const { error } = await supabase
+        .from('orders')
+        .update({ status, tracking_number: trackingNumber })
+        .eq('id', id);
+
+      if (error) throw error;
+      alert('Order successfully updated!');
+    } catch (err: any) {
+      alert('Failed to update order: ' + err.message);
+    } finally {
+      setUpdating(false);
+    }
+  };
+
+  if (loading) return <div className="p-10 text-zinc-500">Loading Order Details...</div>;
+  if (!order) return <div className="p-10 text-red-500">Order not found.</div>;
+
+  return (
+    <div className="max-w-5xl mx-auto space-y-6">
+      <Link href="/admin/orders" className="flex items-center gap-2 text-zinc-500 hover:text-white text-xs font-bold uppercase transition-colors w-fit">
+        <ArrowLeft size={14} /> Back to Orders
+      </Link>
+
+      <div className="flex flex-col md:flex-row justify-between items-start md:items-end border-b border-white/10 pb-6 gap-4">
+        <div>
+          <h2 className="text-3xl font-black uppercase italic tracking-tighter text-white">
+            Order #{order.id.split('-')[0].toUpperCase()}
+          </h2>
+          <p className="text-zinc-500 text-sm mt-1">Placed on {new Date(order.created_at).toLocaleString()}</p>
+        </div>
+        <div className="flex gap-3 w-full md:w-auto">
+          <button className="p-3 bg-zinc-900 border border-white/5 rounded hover:bg-zinc-800 text-zinc-400 transition-colors">
+            <Printer size={18} />
+          </button>
+          <button 
+            onClick={handleUpdateOrder}
+            disabled={updating}
+            className="flex-1 md:flex-none bg-red-600 text-white px-8 py-3 text-xs font-black uppercase flex items-center justify-center gap-2 hover:bg-red-700 transition-all rounded disabled:opacity-50"
+          >
+            {updating ? "Saving..." : <><Save size={16} /> Save Updates</>}
+          </button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+        <div className="lg:col-span-2 space-y-6">
+          <div className="bg-zinc-900 border border-red-600/20 rounded-xl p-6 md:p-8 relative overflow-hidden">
+            <div className="absolute top-0 left-0 w-1 h-full bg-red-600"></div>
+            <h3 className="text-sm font-black uppercase italic mb-6 flex items-center gap-2 text-white">
+              <Truck className="text-red-500" size={18} /> Dispatch Controls
+            </h3>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              <div>
+                <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest mb-2 block">Order Status</label>
+                <select value={status} onChange={(e) => setStatus(e.target.value)} className="w-full bg-black border border-white/10 text-white text-sm p-3 rounded outline-none focus:border-red-600">
+                  <option value="pending">Pending (Awaiting fulfillment)</option>
+                  <option value="processing">Processing (In warehouse)</option>
+                  <option value="shipped">Shipped (With courier)</option>
+                  <option value="delivered">Delivered</option>
+                </select>
+              </div>
+              <div>
+                <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest mb-2 block">Tracking Number</label>
+                <input type="text" value={trackingNumber} onChange={(e) => setTrackingNumber(e.target.value)} placeholder="e.g. TCG-991204" className="w-full bg-black border border-white/10 text-white text-sm p-3 rounded outline-none focus:border-red-600 font-mono" />
+              </div>
+            </div>
+          </div>
+
+          <div className="bg-zinc-900 border border-white/5 rounded-xl p-6 md:p-8">
+            <h3 className="text-sm font-black uppercase italic mb-6 text-white">Items Ordered ({items.length})</h3>
+            <div className="space-y-4">
+              {items.length === 0 && <p className="text-zinc-500 italic text-sm">No items linked to this order.</p>}
+              {items.map((item) => (
+                <div key={item.id} className="flex justify-between items-center py-4 border-b border-white/5 last:border-0 gap-4">
+                  <div className="flex gap-4 items-center">
+                    <div className="w-16 h-16 bg-white/5 rounded border border-white/10 flex-shrink-0 overflow-hidden">
+                       <img src={item.products?.image_urls?.[0]} alt={item.products?.name} className="w-full h-full object-contain p-1" />
+                    </div>
+                    <div>
+                      <p className="font-bold text-sm text-white">{item.products?.name || "Unknown Part"}</p>
+                      <p className="text-[10px] text-zinc-500 uppercase tracking-widest mt-1">SKU: {item.products?.sku}</p>
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-[10px] text-zinc-500 uppercase mb-1">Qty: {item.quantity}</p>
+                    <p className="text-sm font-black italic text-red-500">R{Number(item.price_at_time).toLocaleString()}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div className="space-y-6">
+          <div className="bg-zinc-900 border border-white/5 rounded-xl p-6 md:p-8 space-y-4">
+            <h3 className="text-sm font-black uppercase italic mb-2 text-white">Customer Info</h3>
+            <div>
+              <p className="text-sm font-bold text-white">{order.customer_name || 'Guest Checkout'}</p>
+              <p className="text-xs text-zinc-400 mt-1">{order.customer_email || 'No email provided'}</p>
+              {order.customer_phone && <p className="text-xs text-zinc-400 mt-1">{order.customer_phone}</p>}
+            </div>
+            <div className="pt-4 border-t border-white/5">
+              <p className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest mb-2">Shipping Address</p>
+              <p className="text-xs text-zinc-300 leading-relaxed bg-black/50 p-3 rounded border border-white/5">
+                {order.shipping_address || 'No address provided'}
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}\n--- ./orders/page.tsx ---\n
+"use client";
+
+import React, { useEffect, useState } from 'react';
+import { createClient } from '@/lib/supabase/browser';
+import { Eye, Truck, CheckCircle, Clock } from 'lucide-react';
+import Link from 'next/link';
+
+const statusConfig: Record<string, { label: string, color: string, icon: React.ReactNode }> = {
+  'pending': { label: 'Pending', color: 'bg-yellow-500/10 text-yellow-500 border border-yellow-500/20', icon: <Clock size={12}/> },
+  'processing': { label: 'Processing', color: 'bg-blue-500/10 text-blue-500 border border-blue-500/20', icon: <Truck size={12}/> },
+  'shipped': { label: 'Shipped', color: 'bg-purple-500/10 text-purple-500 border border-purple-500/20', icon: <Truck size={12}/> },
+  'delivered': { label: 'Delivered', color: 'bg-green-500/10 text-green-500 border border-green-500/20', icon: <CheckCircle size={12}/> },
+};
+
+export default function OrderManagement() {
+  const [orders, setOrders] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const supabase = createClient();
+
+  useEffect(() => {
+    async function fetchOrders() {
+      // Removed the broken profiles join. Fetching raw orders directly.
+      const { data, error } = await supabase
+        .from('orders')
+        .select('*')
+        .order('created_at', { ascending: false });
+
+      if (error) {
+        console.error("Failed to fetch orders:", error);
+      } else if (data) {
+        setOrders(data);
+      }
+      setLoading(false);
+    }
+    fetchOrders();
+  }, [supabase]);
+
+  return (
+    <div className="space-y-6">
+      <div className="flex justify-between items-center">
+        <h2 className="text-2xl font-black uppercase italic tracking-tighter text-white">Order Fulfillment</h2>
+        <button className="px-4 py-2 bg-zinc-800 hover:bg-zinc-700 text-xs font-bold uppercase border border-white/5 transition-colors rounded">
+          Export CSV
+        </button>
+      </div>
+
+      <div className="bg-zinc-900 border border-white/5 rounded-xl overflow-hidden shadow-2xl">
+        <table className="w-full text-left">
+          <thead className="bg-white/5 text-[10px] uppercase tracking-widest text-zinc-500 border-b border-white/5">
+            <tr>
+              <th className="p-5 font-bold">Order ID</th>
+              <th className="p-5 font-bold">Customer</th>
+              <th className="p-5 font-bold">Date</th>
+              <th className="p-5 font-bold">Total (ZAR)</th>
+              <th className="p-5 font-bold">Status</th>
+              <th className="p-5 text-right font-bold">Actions</th>
+            </tr>
+          </thead>
+          <tbody className="text-sm">
+            {loading ? (
+              <tr><td colSpan={6} className="p-8 text-center text-zinc-500 italic">Loading orders...</td></tr>
+            ) : orders.length === 0 ? (
+              <tr><td colSpan={6} className="p-8 text-center text-zinc-500 italic">No orders found.</td></tr>
+            ) : (
+              orders.map((order) => {
+                const config = statusConfig[order.status] || statusConfig['pending'];
+                
+                return (
+                  <tr key={order.id} className="border-b border-white/5 hover:bg-white/[0.02] transition-all last:border-0">
+                    <td className="p-5 font-mono text-xs text-zinc-300">
+                      {order.id.split('-')[0].toUpperCase()}
+                    </td>
+                    <td className="p-5">
+                       {/* Pulling direct customer info or fallback */}
+                       <p className="font-bold text-white">{order.customer_name || 'Guest User'}</p>
+                       <p className="text-[10px] text-zinc-500">{order.customer_email || 'No email provided'}</p>
+                    </td>
+                    <td className="p-5 text-zinc-400 text-xs">
+                      {new Date(order.created_at).toLocaleDateString()}
+                    </td>
+                    <td className="p-5 font-black italic text-white">
+                      R{Number(order.total_amount).toLocaleString(undefined, {minimumFractionDigits: 2})}
+                    </td>
+                    <td className="p-5">
+                       <span className={`${config.color} px-3 py-1.5 rounded-full text-[9px] font-black uppercase flex items-center gap-1.5 w-fit`}>
+                         {config.icon} {config.label}
+                       </span>
+                    </td>
+                    <td className="p-5 text-right">
+                      <Link href={`/admin/orders/${order.id}`} className="inline-block p-2 bg-black border border-white/10 rounded text-zinc-400 hover:text-red-500 hover:border-red-500/50 transition-all">
+                        <Eye size={16} />
+                      </Link>
+                    </td>
+                  </tr>
+                );
+              })
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
