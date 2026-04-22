@@ -29,6 +29,7 @@ import "./.next/dev/types/routes.d.ts";
     "@supabase/ssr": "^0.8.0",
     "@supabase/supabase-js": "^2.95.3",
     "clsx": "^2.1.1",
+    "groq-sdk": "^1.1.2",
     "lucide-react": "^0.564.0",
     "next": "16.1.6",
     "openai": "^6.22.0",
@@ -388,11 +389,11 @@ export default function RootLayout({
   );
 }\n--- ./src/app/api/chat/route.ts ---\n
 import { NextResponse } from 'next/server';
-import OpenAI from 'openai';
+import Groq from 'groq-sdk';
 import { createClient } from '@supabase/supabase-js';
 
-const openai = new OpenAI({
-  apiKey: process.env.OPENAI_API_KEY,
+const groq = new Groq({
+  apiKey: process.env.GROQ_API_KEY,
 });
 
 const supabase = createClient(
@@ -402,43 +403,78 @@ const supabase = createClient(
 
 export async function POST(req: Request) {
   try {
-    const { messages, vehicle } = await req.json();
+    let { messages, vehicle } = await req.json();
 
+    // 1. TWO-AGENT VISION PIPELINE
+    // Check if the last message contains an image
+    const lastMessage = messages[messages.length - 1];
+    
+    if (Array.isArray(lastMessage.content)) {
+      const imageItem = lastMessage.content.find((c: any) => c.type === 'image_url');
+      const textItem = lastMessage.content.find((c: any) => c.type === 'text');
+      
+      if (imageItem) {
+        // AGENT 1 (The Eyes): Ask the Vision model to identify the part
+        const visionResponse = await groq.chat.completions.create({
+          model: 'meta-llama/llama-4-scout-17b-16e-instruct',
+          messages: [
+            { role: "system", content: "You are an expert car mechanic. Identify the car part in the image concisely." },
+            { role: "user", content: lastMessage.content }
+          ],
+        });
+
+        const identifiedPart = visionResponse.choices[0].message.content;
+        const originalText = textItem ? textItem.text : "";
+
+        // Rewrite the message so Agent 2 only sees text (preventing vision/tool conflicts)
+        messages[messages.length - 1] = {
+          role: "user",
+          content: `[System Note: I uploaded an image. The vision system identified it as: ${identifiedPart}]. My message: ${originalText}`
+        };
+      }
+    }
+
+    // 2. THE MAIN BRAIN (AGENT 2)
     const systemPrompt = `
       You are an expert car mechanic AI assistant for 'Part Of Your Car'. 
-      You help users diagnose issues, identify parts from images, and find parts in stock.
+      You help users diagnose issues, identify parts, and find parts in stock.
       
       CRITICAL INSTRUCTION:
-      If a user uploads an image of a part and you identify it (e.g., a brake pad, a spark plug, an air filter), YOU MUST IMMEDIATELY use the 'search_inventory' tool to search the database. 
-      Do not ask for permission to search. Just use a broad keyword (like "brake" or "plug") and execute the search_inventory tool.
+      If the user asks for a part, OR if the system note indicates they uploaded an image of a part, YOU MUST use the 'search_inventory' tool to search the database. 
+      Use a broad keyword (like "brake", "filter", "plug") and execute the search_inventory tool. 
+      DO NOT say "I will search", JUST CALL THE TOOL IMMEDIATELY.
       
       Current vehicle context: ${vehicle?.year || 'Unknown'} ${vehicle?.make || ''} ${vehicle?.model || ''}.
     `;
 
-    const response = await openai.chat.completions.create({
-      model: 'gpt-4o-mini',
-      messages: [{ role: "system", content: systemPrompt }, ...messages],
-      tools: [
-        {
-          type: "function",
-          function: {
-            name: "search_inventory",
-            description: "Search the store database for car parts.",
-            parameters: {
-              type: "object",
-              properties: {
-                searchTerm: { type: "string", description: "A broad keyword for the part (e.g., 'brake', 'filter', 'shock')" }
-              },
-              required: ["searchTerm"]
-            }
+    const toolsPayload = [
+      {
+        type: "function",
+        function: {
+          name: "search_inventory",
+          description: "Search the store database for car parts.",
+          parameters: {
+            type: "object",
+            properties: {
+              searchTerm: { type: "string", description: "A broad keyword for the part (e.g., 'brake', 'filter')" }
+            },
+            required: ["searchTerm"]
           }
         }
-      ],
+      }
+    ];
+
+    // Call the 70B Versatile model with Tools enabled
+    const response = await groq.chat.completions.create({
+      model: 'llama-3.3-70b-versatile',
+      messages: [{ role: "system", content: systemPrompt }, ...messages],
+      tools: toolsPayload as any,
       tool_choice: "auto",
     });
 
     const responseMessage = response.choices[0].message;
 
+    // 3. HANDLE DATABASE SEARCH (The Tool Call)
     if (responseMessage.tool_calls) {
       messages.push(responseMessage);
 
@@ -461,8 +497,9 @@ export async function POST(req: Request) {
         }
       }
 
-      const finalResponse = await openai.chat.completions.create({
-        model: 'gpt-4o-mini',
+      // 4. FINAL FORMATTING (Return DB results to User)
+      const finalResponse = await groq.chat.completions.create({
+        model: 'llama-3.3-70b-versatile',
         messages: [{ role: "system", content: systemPrompt }, ...messages],
       });
 
@@ -478,10 +515,11 @@ export async function POST(req: Request) {
       });
     }
 
+    // Return normal text response if no tools were called
     return NextResponse.json({ message: responseMessage, products: [] });
 
   } catch (error: any) {
-    console.error("OpenAI Error:", error);
+    console.error("Groq Error:", error);
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 }\n--- ./src/app/api/auth/callback/route.ts ---\n

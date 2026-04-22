@@ -8,13 +8,13 @@ import LatestNews from "@/components/store/LatestNews";
 import HeroSlider from "@/components/home/hero/HeroSlider";
 import TrustFeatures from "@/components/home/trust/TrustFeatures";
 import ProductGrid from "@/components/home/sales/ProductGrid";
-import ServiceShowcase from "@/components/home/services/ServiceShowcase"; // <--- NEW
-import AiAdvisor from "@/components/ui/AiAdvisor"; // <--- NEW
+import ServiceShowcase from "@/components/home/services/ServiceShowcase"; 
+import AiAdvisor from "@/components/ui/AiAdvisor"; 
 
 export default function HomePage() {
   return (
-    <div className="bg-white">
-      <main className="container mx-auto px-4 py-6">
+    <div className="bg-white overflow-x-hidden">
+      <main className="container mx-auto px-4 py-4 md:py-6">
         <div className="flex gap-8 items-start">
           
           {/* Left Sidebar (Desktop Only) */}
@@ -34,7 +34,7 @@ export default function HomePage() {
           </div>
 
           {/* Right Main Content */}
-          <div className="flex-1 space-y-16 pb-10">
+          <div className="flex-1 space-y-10 md:space-y-16 pb-10 w-full max-w-full">
             
             {/* 1. Hero Section */}
             <HeroSlider />
@@ -42,8 +42,7 @@ export default function HomePage() {
             {/* 2. Trust Features (Delivery, Payment, Support) */}
             <TrustFeatures />
 
-
-            {/* NEW: Partner Services (Lub Motor & Vuka Darkie) */}
+            {/* Partner Services (Lub Motor & Vuka Darkie) */}
             <ServiceShowcase />
 
             {/* 3. Flash Sale */}
@@ -71,7 +70,7 @@ export default function HomePage() {
               title="Best Sellers" 
               viewAllLink="/catalogue?sort=bestsellers" 
               limit={4} 
-              sort="price" // Just an example sort
+              sort="price" 
             />
 
           </div>

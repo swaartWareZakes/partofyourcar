@@ -41,7 +41,7 @@ export default function StoreHeader() {
     e.preventDefault();
     if (searchQuery.trim()) {
       router.push(`/catalogue?search=${encodeURIComponent(searchQuery)}`);
-      setIsMenuOpen(false); // Close menu on mobile search
+      setIsMenuOpen(false); 
     }
   };
 
@@ -55,12 +55,12 @@ export default function StoreHeader() {
   ];
 
   return (
-    <header className="w-full bg-white relative z-50">
+    <header className="w-full bg-white relative z-50 shadow-sm">
       <TopBar />
 
       <div className="border-b border-zinc-100">
-        <div className="container mx-auto px-4 h-16 md:h-20 flex items-center justify-between">
-          <Link href="/" className="text-xl md:text-2xl font-black uppercase tracking-tighter flex items-center gap-1">
+        <div className="container mx-auto px-4 h-14 md:h-20 flex items-center justify-between">
+          <Link href="/" className="text-lg md:text-2xl font-black uppercase tracking-tighter flex items-center gap-0.5 md:gap-1">
             PART<span className="text-red-600">OF</span>YOURCAR
           </Link>
 
@@ -86,7 +86,7 @@ export default function StoreHeader() {
           {/* Mobile Actions (Icons + Hamburger) */}
           <div className="flex items-center gap-4 lg:hidden">
             <Link href="/cart" className="relative text-zinc-800">
-              <ShoppingCart size={20} />
+              <ShoppingCart size={18} />
               {isMounted && itemCount > 0 && (
                 <span className="absolute -top-2 -right-2 bg-red-600 text-white text-[9px] font-black w-4 h-4 rounded-full flex items-center justify-center">
                   {itemCount}
@@ -94,7 +94,7 @@ export default function StoreHeader() {
               )}
             </Link>
             <button className="p-2 -mr-2" onClick={() => setIsMenuOpen(!isMenuOpen)}>
-               {isMenuOpen ? <X size={24} /> : <Menu size={24} />}
+               {isMenuOpen ? <X size={20} /> : <Menu size={20} />}
             </button>
           </div>
         </div>
